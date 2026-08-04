@@ -1,8 +1,45 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { siteApi } from "./site-api";
 
 type ServiceMode = "topup" | "rental" | "register";
+type HubCategory = "ai" | "media";
+
+const hubServices: Record<
+  HubCategory,
+  Array<{ name: string; code: string; detail: string; tone: string }>
+> = {
+  ai: [
+    { name: "ChatGPT", code: "GPT", detail: "会员订阅与账号服务", tone: "green" },
+    { name: "Gemini", code: "GEM", detail: "Google AI 服务", tone: "blue" },
+    { name: "Claude", code: "CLD", detail: "Pro 与项目账号", tone: "orange" },
+    { name: "Perplexity", code: "PPX", detail: "Pro 搜索服务", tone: "violet" },
+    { name: "Grok", code: "GRK", detail: "Premium AI 服务", tone: "white" },
+  ],
+  media: [
+    { name: "Facebook", code: "FB", detail: "主页与广告账号", tone: "blue" },
+    { name: "WhatsApp", code: "WA", detail: "个人与商业账号", tone: "green" },
+    { name: "X", code: "X", detail: "创作者与品牌账号", tone: "white" },
+    { name: "TikTok", code: "TT", detail: "短视频媒体账号", tone: "violet" },
+    { name: "YouTube", code: "YT", detail: "频道与创作者账号", tone: "orange" },
+  ],
+};
+
+const tickerPlatforms = [
+  "ChatGPT",
+  "Gemini",
+  "Claude",
+  "Perplexity",
+  "Grok",
+  "Gmail",
+  "Facebook",
+  "WhatsApp",
+  "Instagram",
+  "TikTok",
+  "YouTube",
+  "X",
+];
 
 const modes: Array<{
   id: ServiceMode;
@@ -147,8 +184,11 @@ function scrollToId(id: string) {
 export default function Home() {
   const [mode, setMode] = useState<ServiceMode>("topup");
   const [selectedOffer, setSelectedOffer] = useState(0);
+  const [hubCategory, setHubCategory] = useState<HubCategory>("ai");
   const [menuOpen, setMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
   const [toast, setToast] = useState("");
 
   const activeMode = useMemo(
@@ -166,19 +206,83 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    const navigation = performance.getEntriesByType(
+      "navigation",
+    )[0] as PerformanceNavigationTiming | undefined;
+    if (navigation?.type === "reload") {
+      void siteApi.refresh();
+    } else {
+      void siteApi.bootstrap();
+    }
+  }, []);
+
+  useEffect(() => {
+    const onButtonClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest("button");
+      if (!button) return;
+      void siteApi.action("button_click", {
+        action: button.dataset.action ?? button.getAttribute("aria-label") ?? "button",
+        label: button.textContent?.trim().replace(/\s+/g, " ").slice(0, 80) ?? "",
+      });
+    };
+    document.addEventListener("click", onButtonClick);
+    return () => document.removeEventListener("click", onButtonClick);
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 3200);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => {
+    if (!orderOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOrderOpen(false);
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [orderOpen]);
 
   const chooseMode = (nextMode: ServiceMode) => {
     setMode(nextMode);
     setSelectedOffer(0);
   };
 
-  const submitInterest = () => {
+  const openOrder = () => {
+    setOrderOpen(true);
+  };
+
+  const submitOrder = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     const offer = offers[mode][selectedOffer];
-    setToast(`已选择「${offer.name}」，顾问入口将在正式版接入`);
+    const formData = new FormData(event.currentTarget);
+    setSubmittingOrder(true);
+    const result = await siteApi.createOrder({
+      mode,
+      offer: offer.name,
+      price: offer.price,
+      contact: String(formData.get("contact") ?? ""),
+      note: String(formData.get("note") ?? ""),
+    });
+    setSubmittingOrder(false);
+    setOrderOpen(false);
+    setToast(
+      result.ok
+        ? `订单需求已提交：${offer.name}`
+        : "提交接口已预留，请稍后接入真实订单服务",
+    );
+  };
+
+  const trackedScroll = (target: string) => {
+    scrollToId(target);
   };
 
   return (
@@ -197,15 +301,15 @@ export default function Home() {
         </a>
 
         <nav className={menuOpen ? "nav-links is-open" : "nav-links"} aria-label="主导航">
-          <button onClick={() => scrollToId("services")}>服务</button>
-          <button onClick={() => scrollToId("how")}>流程</button>
-          <button onClick={() => scrollToId("security")}>保障</button>
-          <button onClick={() => scrollToId("faq")}>问答</button>
+          <button onClick={() => trackedScroll("services")}>服务</button>
+          <button onClick={() => trackedScroll("how")}>流程</button>
+          <button onClick={() => trackedScroll("security")}>保障</button>
+          <button onClick={() => trackedScroll("faq")}>问答</button>
         </nav>
 
         <button
           className="header-cta"
-          onClick={() => scrollToId("console")}
+          onClick={() => trackedScroll("console")}
         >
           立即咨询 <span aria-hidden="true">↗</span>
         </button>
@@ -234,10 +338,10 @@ export default function Home() {
             清楚报价，快速响应，每一步都可追踪。
           </p>
           <div className="hero-actions">
-            <button className="button-primary" onClick={() => scrollToId("console")}>
+            <button className="button-primary" onClick={() => trackedScroll("console")}>
               探索服务 <span aria-hidden="true">→</span>
             </button>
-            <button className="button-ghost" onClick={() => scrollToId("how")}>
+            <button className="button-ghost" onClick={() => trackedScroll("how")}>
               <span className="play" aria-hidden="true">▶</span> 如何使用
             </button>
           </div>
@@ -258,29 +362,39 @@ export default function Home() {
             </div>
             <div className="connection-core">
               <div className="core-rings" aria-hidden="true">
-                <span>AI</span>
+                <span>{hubCategory === "ai" ? "AI" : "SOC"}</span>
               </div>
               <div className="connection-text">
                 <small>GLOBAL CONNECTION</small>
-                <strong>运行正常</strong>
+                <strong>{hubCategory === "ai" ? "AI 通道正常" : "媒资通道正常"}</strong>
               </div>
             </div>
             <div className="signal-list">
-              <div>
-                <span className="signal-logo green">GPT</span>
-                <p><strong>ChatGPT</strong><small>订阅通道</small></p>
-                <em>READY</em>
-              </div>
-              <div>
-                <span className="signal-logo blue">GEM</span>
-                <p><strong>Gemini</strong><small>订阅通道</small></p>
-                <em>READY</em>
-              </div>
-              <div>
-                <span className="signal-logo orange">CLD</span>
-                <p><strong>Claude</strong><small>订阅通道</small></p>
-                <em>READY</em>
-              </div>
+              {hubServices[hubCategory].map((service) => (
+                <div key={service.name}>
+                  <span className={`signal-logo ${service.tone}`}>{service.code}</span>
+                  <p><strong>{service.name}</strong><small>{service.detail}</small></p>
+                  <em>READY</em>
+                </div>
+              ))}
+            </div>
+            <div className="hub-tabs" role="tablist" aria-label="服务中心分类">
+              <button
+                role="tab"
+                aria-selected={hubCategory === "ai"}
+                className={hubCategory === "ai" ? "is-active" : ""}
+                onClick={() => setHubCategory("ai")}
+              >
+                AI 平台
+              </button>
+              <button
+                role="tab"
+                aria-selected={hubCategory === "media"}
+                className={hubCategory === "media" ? "is-active" : ""}
+                onClick={() => setHubCategory("media")}
+              >
+                海外媒资账号
+              </button>
             </div>
             <div className="console-footer">
               <span>SECURE LINK</span>
@@ -294,8 +408,20 @@ export default function Home() {
       </section>
 
       <section className="ticker" aria-label="支持的服务平台">
-        <span>SUPPORTED SERVICES</span>
-        <div><b>ChatGPT</b><i /> <b>Gemini</b><i /> <b>Claude</b><i /> <b>Gmail</b><i /> <b>YouTube</b><i /> <b>𝕏</b></div>
+        <span className="ticker-label">SUPPORTED SERVICES</span>
+        <div className="ticker-window">
+          <div className="ticker-track">
+            {[0, 1].map((group) => (
+              <div className="ticker-group" aria-hidden={group === 1} key={group}>
+                {tickerPlatforms.map((platform) => (
+                  <span className="ticker-item" key={`${group}-${platform}`}>
+                    <b>{platform}</b><i />
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
 
       <section className="section services-section" id="services">
@@ -364,7 +490,9 @@ export default function Home() {
                 <button
                   key={offer.name}
                   className={selectedOffer === index ? "offer is-selected" : "offer"}
-                  onClick={() => setSelectedOffer(index)}
+                  onClick={() => {
+                    setSelectedOffer(index);
+                  }}
                 >
                   <span className="offer-logo">{offer.accent}</span>
                   <span className="offer-info">
@@ -378,7 +506,7 @@ export default function Home() {
             </div>
             <div className="panel-action">
               <div><small>当前选择</small><strong>{offers[mode][selectedOffer].name}</strong></div>
-              <button className="button-primary" onClick={submitInterest}>预约咨询 <span>↗</span></button>
+              <button className="button-primary" onClick={openOrder}>立即下单 <span>↗</span></button>
             </div>
           </div>
         </div>
@@ -423,7 +551,9 @@ export default function Home() {
           {faq.map((item, index) => (
             <article className={openFaq === index ? "is-open" : ""} key={item.q}>
               <button
-                onClick={() => setOpenFaq(openFaq === index ? null : index)}
+                onClick={() => {
+                  setOpenFaq(openFaq === index ? null : index);
+                }}
                 aria-expanded={openFaq === index}
               >
                 <span>{String(index + 1).padStart(2, "0")}</span>
@@ -441,7 +571,7 @@ export default function Home() {
         <span className="kicker">READY WHEN YOU ARE</span>
         <h2>准备好连接全球服务了吗？</h2>
         <p>告诉我们你的目标，剩下的流程交给星云通。</p>
-        <button className="button-primary light" onClick={() => scrollToId("console")}>开始选择服务 <span>→</span></button>
+        <button className="button-primary light" onClick={() => trackedScroll("console")}>开始选择服务 <span>→</span></button>
       </section>
 
       <footer>
@@ -450,8 +580,72 @@ export default function Home() {
           <span>星云通</span><small>NEBULA PASS</small>
         </div>
         <p>全球数字服务连接平台 · 请遵守所使用平台的服务条款</p>
-        <div><button onClick={() => scrollToId("security")}>服务条款</button><button onClick={() => scrollToId("security")}>隐私说明</button></div>
+        <div><button onClick={() => trackedScroll("security")}>服务条款</button><button onClick={() => trackedScroll("security")}>隐私说明</button></div>
       </footer>
+
+      {orderOpen && (
+        <div
+          className="order-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setOrderOpen(false);
+          }}
+        >
+          <section
+            className="order-modal glass-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="order-title"
+          >
+            <button
+              className="modal-close"
+              aria-label="关闭下单窗口"
+              onClick={() => setOrderOpen(false)}
+            >
+              ×
+            </button>
+            <div className="order-modal-heading">
+              <span className="kicker">ORDER / NEW</span>
+              <h2 id="order-title">确认你的服务方案</h2>
+              <p>提交后将进入订单确认流程；当前为接口预留版本，不会产生实际扣款。</p>
+            </div>
+            <div className="order-summary">
+              <span className="offer-logo">{offers[mode][selectedOffer].accent}</span>
+              <div>
+                <small>已选方案</small>
+                <strong>{offers[mode][selectedOffer].name}</strong>
+                <p>{offers[mode][selectedOffer].detail}</p>
+              </div>
+              <b>{offers[mode][selectedOffer].price}<small>{offers[mode][selectedOffer].unit}</small></b>
+            </div>
+            <form className="order-form" onSubmit={submitOrder}>
+              <label>
+                <span>联系方式</span>
+                <input
+                  name="contact"
+                  placeholder="微信号 / 邮箱 / 手机号"
+                  autoComplete="email"
+                  required
+                />
+              </label>
+              <label>
+                <span>补充需求 <small>选填</small></span>
+                <textarea
+                  name="note"
+                  placeholder="例如：账号地区、使用周期或目标平台"
+                  rows={3}
+                />
+              </label>
+              <div className="order-form-footer">
+                <p><i /> 订单创建接口已预留</p>
+                <button className="button-primary" type="submit" disabled={submittingOrder}>
+                  {submittingOrder ? "提交中…" : "确认提交"}<span>→</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       <div className={toast ? "toast is-visible" : "toast"} role="status" aria-live="polite">
         <span>✓</span>{toast}
